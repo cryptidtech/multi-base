@@ -77,7 +77,7 @@ MSRV: Rust 1.99 (Edition 2024).
 use multi_base::{Base, encode, decode};
 
 // Encode data
-let encoded = encode(Base::Base64, b"hello world");
+let encoded = encode(Base::Base64, b"hello world")?;
 println!("{}", encoded); // "maGVsbG8gd29ybGQ"
 
 // Decode data
@@ -99,7 +99,7 @@ let mut decode_buffer = Vec::new();
 
 for data in dataset {
     // Encode into the existing buffer. No allocation.
-    encode_into(Base::Base64, data, &mut encode_buffer);
+    encode_into(Base::Base64, data, &mut encode_buffer)?;
 
     // Decode into the existing buffer. No allocation.
     let base = decode_into(&encode_buffer, true, &mut decode_buffer)?;
@@ -236,7 +236,7 @@ let handles: Vec<_> = (0..10)
     .map(|_| {
         let d = Arc::clone(&data);
         thread::spawn(move || {
-            multi_base::encode(Base::Base64, &*d)
+            multi_base::encode(Base::Base64, &*d).expect("encode")
         })
     })
     .collect();

@@ -1,0 +1,46 @@
+name: Fuzz
+
+# XC-06: the fuzz targets run on a weekly schedule and on demand. The
+# short `-max_total_time=60` smoke keeps each target inside the CI
+# budget; the local workflows use their own long durations.
+on:
+  schedule:
+    # Every Monday at 10:00 UTC, after the audit workflow.
+    - cron: "0 10 * * 1"
+  workflow_dispatch:
+
+# XC-02: least privilege.
+permissions:
+  contents: read
+
+# XC-01: every job below runs on a self-hosted runner, so every job
+# carries the fork-PR guard.
+jobs:
+  fuzz:
+    name: Fuzz smoke (${{ matrix.target }})
+    runs-on: [self-hosted, linux, x64]
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [fuzz_decode, fuzz_encode, fuzz_roundtrip]
+
+    steps:
+      # actions/checkout v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+
+      # dtolnay/rust-toolchain nightly
+      - name: Install Rust Toolchain (nightly)
+        uses: dtolnay/rust-toolchain@433b34784f5b975f1a98afdfcd8723899f9db394
+
+      - name: Install cargo-fuzz
+        run: |
+          command -v cargo-fuzz >/dev/null 2>&1 || cargo install cargo-fuzz --locked
+
+      # XC-06: the fuzz targets are linted so that bit rot on the targets
+      # shows up on the schedule, not only during a local fuzz session.
+      - name: Lint fuzz targets
+        run: cargo +nightly clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
+
+      - name: Fuzz smoke (60s)
+        run: cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=60

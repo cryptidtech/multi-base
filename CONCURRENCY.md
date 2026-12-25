@@ -118,7 +118,7 @@ let handles: Vec<_> = (0..10)
     .map(|_| {
         let d = data.clone();
         thread::spawn(move || {
-            multi_base::encode(Base::Base64, &d)
+            multi_base::encode(Base::Base64, &d).expect("encode")
         })
     })
     .collect();

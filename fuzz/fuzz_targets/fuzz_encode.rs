@@ -43,14 +43,14 @@ fuzz_target!(|data: &[u8]| {
         // Identity encoding rejects non-UTF-8 input; every other base
         // encodes infallibly.
         match multi_base::encode(*base, limited_data) {
-            Ok(encoded) => assert!(!encoded.is_empty()),
+            Ok(encoded) => assert!(!encoded.is_empty(), "empty encode result"),
             Err(_) => assert_eq!(*base, Base::Identity),
         }
 
         // Test encode_into
         let mut buffer = String::new();
         match multi_base::encode_into(*base, limited_data, &mut buffer) {
-            Ok(()) => assert!(!buffer.is_empty()),
+            Ok(()) => assert!(!buffer.is_empty(), "empty encode_into buffer"),
             Err(_) => assert_eq!(*base, Base::Identity),
         }
 
