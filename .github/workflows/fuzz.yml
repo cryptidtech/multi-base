@@ -41,16 +41,69 @@ jobs:
       # shows up on the schedule, not only during a local fuzz session.
       - name: Lint fuzz targets
         run: |
+          # libFuzzer's C++ runtime compiles through cc-rs, which inherits
+          # the runner's RUSTC_WRAPPER (sccache). sccache cannot always
+          # resolve a bare "c++" name in the build-script environment, and
+          # some runner images ship no c++/g++/clang++ at all. Build without
+          # the rustc wrapper and resolve a working C++ compiler; gcc/cc can
+          # serve as the C++ front end, but only when it has the C++
+          # headers installed, so probe it before use.
           unset RUSTC_WRAPPER
+          CXX_BIN=""
           for c in c++ g++ clang++; do
-            if command -v "$c" >/dev/null 2>&1; then export CXX="$(command -v "$c")"; break; fi
+            p=$(command -v "$c" 2>/dev/null || true)
+            if [ -n "$p" ]; then CXX_BIN="$p"; break; fi
           done
+          if [ -z "$CXX_BIN" ]; then
+            for c in gcc cc; do
+              p=$(command -v "$c" 2>/dev/null || true)
+              if [ -n "$p" ] && printf '#include <string>\nint main(){}\n' | "$p" -x c++ - -o /dev/null 2>/dev/null; then
+                CXX_BIN="$p"; break
+              fi
+            done
+          fi
+          if [ -z "$CXX_BIN" ]; then
+            if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+              sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends g++
+            elif [ "$(id -u)" = "0" ]; then
+              apt-get update -qq && apt-get install -y --no-install-recommends g++
+            fi
+            for c in g++ c++; do
+              p=$(command -v "$c" 2>/dev/null || true)
+              if [ -n "$p" ]; then CXX_BIN="$p"; break; fi
+            done
+          fi
+          echo "C++ compiler for the libFuzzer runtime: ${CXX_BIN:-<none found, the build below fails>}"
+          [ -n "$CXX_BIN" ] && export CXX="$CXX_BIN"
           cargo +nightly clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
 
       - name: Fuzz smoke (60s)
         run: |
           unset RUSTC_WRAPPER
+          CXX_BIN=""
           for c in c++ g++ clang++; do
-            if command -v "$c" >/dev/null 2>&1; then export CXX="$(command -v "$c")"; break; fi
+            p=$(command -v "$c" 2>/dev/null || true)
+            if [ -n "$p" ]; then CXX_BIN="$p"; break; fi
           done
+          if [ -z "$CXX_BIN" ]; then
+            for c in gcc cc; do
+              p=$(command -v "$c" 2>/dev/null || true)
+              if [ -n "$p" ] && printf '#include <string>\nint main(){}\n' | "$p" -x c++ - -o /dev/null 2>/dev/null; then
+                CXX_BIN="$p"; break
+              fi
+            done
+          fi
+          if [ -z "$CXX_BIN" ]; then
+            if command -v sudo >/dev/null 2>&1 && sudo -n true 2>/dev/null; then
+              sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends g++
+            elif [ "$(id -u)" = "0" ]; then
+              apt-get update -qq && apt-get install -y --no-install-recommends g++
+            fi
+            for c in g++ c++; do
+              p=$(command -v "$c" 2>/dev/null || true)
+              if [ -n "$p" ]; then CXX_BIN="$p"; break; fi
+            done
+          fi
+          echo "C++ compiler for the libFuzzer runtime: ${CXX_BIN:-<none found, the build below fails>}"
+          [ -n "$CXX_BIN" ] && export CXX="$CXX_BIN"
           cargo +nightly fuzz run ${{ matrix.target }} -- -max_total_time=60
