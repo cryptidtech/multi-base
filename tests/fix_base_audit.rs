@@ -27,6 +27,28 @@ use multi_base::{
 
 const CLI_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/cli");
 
+/// The target triple of the current test build, derived from the test
+/// binary path (`<target-dir>/<triple>/debug/deps/...` under
+/// `cargo test --target <triple>`). `None` for a default-host build,
+/// whose path has no target-triple segment.
+///
+/// The nested CLI builds must use the same target as the outer test
+/// build: cross-compiled CI jobs run under a different host than the
+/// matrix target, and a default-host nested build fails to link there.
+fn current_target_triple() -> Option<String> {
+    let exe = std::env::current_exe().ok()?;
+    let s = exe.to_str()?;
+    let deps = s.rfind("/deps/")?;
+    let debug = &s[..deps];
+    let seg_end = debug.rfind('/')?;
+    let triple_start = debug[..seg_end].rfind('/')? + 1;
+    let triple = &debug[triple_start..seg_end];
+    if triple.is_empty() || triple == "debug" || triple == "release" {
+        return None;
+    }
+    Some(triple.to_string())
+}
+
 /// The result of one CLI invocation.
 struct CliRun {
     exit: i32,
@@ -34,8 +56,11 @@ struct CliRun {
     stderr: Vec<u8>,
 }
 
-/// Run the `multibase` CLI binary. The binary is built by the nested
-/// `cargo run` on first use and cached in the shared target directory.
+/// Run the `multibase` CLI binary through a nested `cargo run`. The
+/// nested build carries the same `--target` triple as the outer test
+/// build (see [`current_target_triple`]): cross-compiled CI jobs run
+/// under a different host than the matrix target, and a default-host
+/// nested build fails to link there.
 ///
 /// A large `stdin` payload never blocks the test: the writer runs in a
 /// separate thread and ignores `EPIPE`, which happens when the child exits
@@ -43,7 +68,11 @@ struct CliRun {
 fn run_cli(args: &[&str], stdin: Option<Vec<u8>>, debug_logs: bool) -> CliRun {
     let mut cmd = Command::new("cargo");
     cmd.current_dir(CLI_DIR)
-        .args(["run", "--quiet", "--bin", "multibase", "--"])
+        .args(["run", "--quiet", "--bin", "multibase"]);
+    if let Some(triple) = current_target_triple() {
+        cmd.args(["--target", &triple]);
+    }
+    cmd.arg("--")
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -53,7 +82,7 @@ fn run_cli(args: &[&str], stdin: Option<Vec<u8>>, debug_logs: bool) -> CliRun {
     if stdin.is_some() {
         cmd.stdin(Stdio::piped());
     }
-    let mut child = cmd.spawn().expect("spawn multibase CLI via cargo run");
+    let mut child = cmd.spawn().expect("spawn multibase CLI");
     let writer = stdin.map(|data| {
         let mut piped = child.stdin.take().expect("piped stdin");
         std::thread::spawn(move || {
