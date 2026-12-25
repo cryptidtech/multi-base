@@ -6,6 +6,13 @@ use anyhow::{Context, Error, Result, anyhow};
 use clap::Parser;
 use multi_base::Base;
 
+/// The maximum number of stdin bytes the CLI reads.
+///
+/// The cap bounds memory use and the quadratic base-x decode work for
+/// untrusted input. An input that exceeds the cap is an error: silently
+/// truncating would encode or decode only a prefix of the caller's data.
+const MAX_STDIN_BYTES: usize = 1_048_576;
+
 #[derive(Parser, Debug)]
 struct Opts {
     /// The mode
@@ -40,10 +47,8 @@ fn main() -> Result<()> {
             let input_bytes = if let Some(s) = input {
                 s.into_bytes()
             } else {
-                let mut buf = Vec::new();
-                io::stdin()
-                    .read_to_end(&mut buf)
-                    .context("Failed to read input from stdin")?;
+                let mut buf = read_stdin_bytes()?;
+                trim_one_trailing_newline(&mut buf);
                 buf
             };
             encode(base, &input_bytes)
@@ -52,14 +57,59 @@ fn main() -> Result<()> {
             let input_str = if let Some(s) = input {
                 s
             } else {
-                let mut buf = String::new();
-                io::stdin()
-                    .read_to_string(&mut buf)
-                    .context("Failed to read input from stdin")?;
+                let mut buf = read_stdin_string()?;
+                trim_one_trailing_newline_str(&mut buf);
                 buf
             };
             decode(&input_str)
         }
+    }
+}
+
+/// Read at most [`MAX_STDIN_BYTES`] bytes from stdin.
+///
+/// The reader is capped with [`io::Read::take`], and an input that exceeds
+/// the cap fails with an error instead of being truncated silently.
+fn read_stdin_bytes() -> Result<Vec<u8>> {
+    let mut buf = Vec::new();
+    let mut limited = io::stdin().take(MAX_STDIN_BYTES as u64 + 1);
+    limited
+        .read_to_end(&mut buf)
+        .context("Failed to read input from stdin")?;
+    if buf.len() > MAX_STDIN_BYTES {
+        return Err(anyhow!(
+            "stdin input exceeds the {MAX_STDIN_BYTES} byte limit"
+        ));
+    }
+    Ok(buf)
+}
+
+/// Read at most [`MAX_STDIN_BYTES`] bytes from stdin as UTF-8.
+fn read_stdin_string() -> Result<String> {
+    let mut buf = String::new();
+    let mut limited = io::stdin().take(MAX_STDIN_BYTES as u64 + 1);
+    limited
+        .read_to_string(&mut buf)
+        .context("Failed to read input from stdin")?;
+    if buf.len() > MAX_STDIN_BYTES {
+        return Err(anyhow!(
+            "stdin input exceeds the {MAX_STDIN_BYTES} byte limit"
+        ));
+    }
+    Ok(buf)
+}
+
+/// Trim exactly one trailing newline (`\n`) byte from stdin input.
+fn trim_one_trailing_newline(buf: &mut Vec<u8>) {
+    if buf.last() == Some(&b'\n') {
+        buf.pop();
+    }
+}
+
+/// Trim exactly one trailing newline (`\n`) from a stdin string.
+fn trim_one_trailing_newline_str(buf: &mut String) {
+    if buf.ends_with('\n') {
+        buf.pop();
     }
 }
 
@@ -140,8 +190,11 @@ impl From<StrBase> for Base {
 }
 
 fn encode(base: StrBase, input: &[u8]) -> Result<()> {
-    log::debug!("Encode {input:?} with {base}");
-    let result = multi_base::encode(base.into(), input);
+    // Log the input length only: the input content must never enter the
+    // logs (MB-05).
+    log::debug!("Encode {} bytes with {base}", input.len());
+    let result =
+        multi_base::encode(base.into(), input).context("Failed to encode input")?;
     print!("{result}");
     io::stdout()
         .flush()
@@ -150,14 +203,18 @@ fn encode(base: StrBase, input: &[u8]) -> Result<()> {
 }
 
 fn decode(input: &str) -> Result<()> {
-    log::debug!("Decode {input:?}");
+    // Log the input length only; decode stays strict.
+    log::debug!("Decode {} bytes", input.len());
     let (detected_base, result) = multi_base::decode(input, true)
         .context("Failed to decode input. Make sure it starts with a valid multibase prefix")?;
 
-    log::debug!("Detected base: {detected_base:?}");
     io::stdout()
         .write_all(&result)
         .context("Failed to write decoded output to stdout")?;
     io::stdout().flush().context("Failed to flush stdout")?;
+    log::debug!(
+        "Wrote {} decoded bytes with base {detected_base:?}",
+        result.len()
+    );
     Ok(())
 }

@@ -40,20 +40,25 @@ fuzz_target!(|data: &[u8]| {
     };
 
     for base in &bases {
-        // Test regular encoding
-        let encoded = multi_base::encode(*base, limited_data);
-
-        // Verify it starts with a valid prefix
-        assert!(!encoded.is_empty());
+        // Identity encoding rejects non-UTF-8 input; every other base
+        // encodes infallibly.
+        match multi_base::encode(*base, limited_data) {
+            Ok(encoded) => assert!(!encoded.is_empty(), "empty encode result"),
+            Err(_) => assert_eq!(*base, Base::Identity),
+        }
 
         // Test encode_into
         let mut buffer = String::new();
-        multi_base::encode_into(*base, limited_data, &mut buffer);
-        assert!(!buffer.is_empty());
+        match multi_base::encode_into(*base, limited_data, &mut buffer) {
+            Ok(()) => assert!(!buffer.is_empty(), "empty encode_into buffer"),
+            Err(_) => assert_eq!(*base, Base::Identity),
+        }
 
         // Test encode_to_validated
-        let validated = multi_base::encode_to_validated(*base, limited_data);
-        assert_eq!(validated.base(), *base);
+        match multi_base::encode_to_validated(*base, limited_data) {
+            Ok(validated) => assert_eq!(validated.base(), *base),
+            Err(_) => assert_eq!(*base, Base::Identity),
+        }
     }
 
     // The goal is to ensure no panics occur on arbitrary input

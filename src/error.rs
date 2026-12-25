@@ -67,6 +67,26 @@ pub enum Error {
     /// contain a valid base code prefix.
     #[error("empty input string")]
     EmptyInput,
+
+    /// The decode input exceeds the configured maximum length.
+    ///
+    /// The length check runs before any base decoder sees the input, so
+    /// oversized inputs fail without the quadratic base-x decode work.
+    #[error("decode input too large: {len} bytes exceeds the {max} byte limit")]
+    InputTooLarge {
+        /// The attempted input body length in bytes (without the base code
+        /// prefix).
+        len: usize,
+        /// The configured maximum input length.
+        max: usize,
+    },
+
+    /// Identity encoding requires valid UTF-8 input.
+    ///
+    /// Identity is lossless only for valid UTF-8. Non-UTF-8 bytes are
+    /// rejected instead of silently replaced with U+FFFD.
+    #[error("identity encoding requires valid UTF-8 input")]
+    IdentityInvalidUtf8,
 }
 
 // Implement PartialEq
@@ -78,10 +98,15 @@ impl PartialEq for Error {
                 Self::DataEncodingDecode { message: m1 },
                 Self::DataEncodingDecode { message: m2 },
             ) => m1 == m2,
+            (
+                Self::InputTooLarge { len: l1, max: m1 },
+                Self::InputTooLarge { len: l2, max: m2 },
+            ) => l1 == l2 && m1 == m2,
             (Self::InvalidBaseString, Self::InvalidBaseString)
             | (Self::EmptyInput, Self::EmptyInput)
             | (Self::BaseXDecode, Self::BaseXDecode)
-            | (Self::Base256EmojiDecode, Self::Base256EmojiDecode) => true,
+            | (Self::Base256EmojiDecode, Self::Base256EmojiDecode)
+            | (Self::IdentityInvalidUtf8, Self::IdentityInvalidUtf8) => true,
             _ => false,
         }
     }
@@ -101,6 +126,11 @@ impl Clone for Error {
             Self::DataEncodingDecode { message } => Self::DataEncodingDecode {
                 message: message.clone(),
             },
+            Self::InputTooLarge { len, max } => Self::InputTooLarge {
+                len: *len,
+                max: *max,
+            },
+            Self::IdentityInvalidUtf8 => Self::IdentityInvalidUtf8,
             Self::EmptyInput => Self::EmptyInput,
         }
     }

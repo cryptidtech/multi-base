@@ -11,6 +11,69 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Added a macOS build job covering aarch64-apple-darwin and x86_64-apple-darwin on the self-hosted macOS runner pool.
 
+## [2.0.0] - 2026-12-25
+
+### Security
+
+- MB-01: added `MAX_DECODE_INPUT` (1 MiB of encoded body) and a length
+  check in every decode entry point. An oversized input fails with the
+  new error variant `Error::InputTooLarge` before any decoder runs, so
+  the quadratic base-x decoders (Base10, Base36, Base58) are
+  unreachable past the limit. The new `decode_with_limit(input,
+  strict, max_len)` gives callers an explicit budget; `decode`,
+  `decode_into`, `Base::decode`, and `EncodedString::decode` use the
+  default limit.
+- MB-02: documented the non-strict decode mode as lenient (it maps
+  several strings to one value and is not injective) in the crate,
+  free function, and `EncodedString` docs. Strict stays the default of
+  `EncodedString::decode`.
+- MB-03: `encode` is now fallible (`Result<String>`,
+  `encode_into` `Result<()>`) with the infallible-wrappers-free
+  companions `try_encode` and `try_encode_into`. The Identity codec
+  rejects non-UTF-8 input with the new error variant
+  `Error::IdentityInvalidUtf8` instead of silently replacing invalid
+  bytes with U+FFFD.
+- MB-04: `encode_to_validated` returns `Result<EncodedString>` and
+  propagates the encode error. The `.expect()` on the library path is
+  removed.
+- MB-05: the `multibase` CLI reads at most 1 MiB of stdin with
+  `Read::take` and exits with an error past the cap, trims exactly one
+  trailing newline from piped input, and logs input lengths only.
+  The input-echo debug logs are removed.
+- MB-06: removed the empty `fuzz_target_1` stub and its `[[bin]]` row
+  from the fuzz package. The three real targets remain and are linted
+  and smoke-fuzzed in CI.
+
+### CI
+
+- XC-02: every workflow carries a top-level `permissions: contents:
+  read` block and full commit-SHA pins for the actions.
+- XC-01: every self-hosted job carries a fork-PR guard.
+- XC-07/06: new `audit.yml` (weekly `cargo audit` and `cargo deny
+  check advisories bans sources` with a committed `deny.toml`) and
+  `fuzz.yml` (weekly 60 s smoke per fuzz target and target linting).
+  The post-build `audit` job is removed from `rust.yml`.
+- XC-04: lockfile updated: `serde_json` to 1.0.157, `rustix` to 1.1.6,
+  `serde` to 1.0.230, `pin-project-lite` to 0.2.19. `cargo audit`
+  reports zero advisories.
+- Dependabot now also updates the `github-actions` ecosystem.
+- Added the `--no-default-features` test job for the no_std feature
+  set.
+
+### Changed
+
+- **BREAKING**: `encode` returns `Result<String>` and `encode_into`
+  returns `Result<()>`. Use `try_encode`/`try_encode_into` for the
+  explicit form. Use `?` or `.expect("encode")` at the call sites.
+- **BREAKING**: `encode_to_validated` returns
+  `Result<EncodedString>`.
+- **BREAKING**: an encoded body longer than `MAX_DECODE_INPUT`
+  (1,048,576 bytes) is rejected by `decode`, `decode_into`,
+  `Base::decode`, and `EncodedString::decode`. Use
+  `decode_with_limit` for a different budget.
+- Version bump to 2.0.0. The API changes above are breaking, and the
+  CLI input handling changed.
+
 ## [1.1.0] - 2026-10-08
 
 ### Changed
@@ -182,6 +245,7 @@ Rust 1.85 (Edition 2024).
 4. Edition updated to 2021.
 
 [1.1.0]: https://github.com/cryptidtech/multi-base/compare/v1.0.4...v1.1.0
+[2.0.0]: https://github.com/cryptidtech/multi-base/compare/v1.1.0...v2.0.0
 [1.0.4]: https://github.com/cryptidtech/multi-base/compare/v1.0.3...v1.0.4
 [1.0.3]: https://github.com/cryptidtech/multi-base/compare/v1.0.2...v1.0.3
 [1.0.2]: https://github.com/cryptidtech/multi-base/compare/v1.0.1...v1.0.2

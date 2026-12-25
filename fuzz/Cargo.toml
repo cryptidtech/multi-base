@@ -23,13 +23,6 @@ cargo = { level = "warn", priority = -1 }
 unsafe_code = "deny"
 
 [[bin]]
-name = "fuzz_target_1"
-path = "fuzz_targets/fuzz_target_1.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "fuzz_decode"
 path = "fuzz_targets/fuzz_decode.rs"
 test = false

@@ -98,19 +98,31 @@ macro_rules! build_base_enum {
 
             /// Encode the given byte slice to a base string (without prefix).
             ///
-            /// This method returns only the encoded data, without the base code prefix.
-            /// Use the public `encode()` function to get the full multibase string.
+            /// The result is an error for the Identity base on non-UTF-8
+            /// input. This method returns only the encoded data, without the
+            /// base code prefix. Use the public `try_encode()` function to
+            /// get the full multibase string.
+            ///
+            /// # Errors
+            ///
+            /// Returns
+            /// [`Error::IdentityInvalidUtf8`](crate::error::Error::IdentityInvalidUtf8)
+            /// when the Identity base receives bytes that are not valid UTF-8.
             #[inline]
-            pub fn encode<I: AsRef<[u8]>>(&self, input: I) -> String {
+            pub fn encode<I: AsRef<[u8]>>(&self, input: I) -> $crate::error::Result<String> {
                 match self {
                     $( Self::$base => $crate::impls::$base::encode(input), )*
                 }
             }
 
-            /// Decode the base string (without prefix) back to bytes.
+            /// Decode the base string (without prefix) back to bytes with
+            /// the default decoder input limit ([`crate::MAX_DECODE_INPUT`]).
             ///
-            /// The `strict` parameter controls whether to accept case-insensitive
-            /// input for applicable bases.
+            /// The `strict` parameter controls whether to accept
+            /// case-insensitive input for applicable bases. Strict mode
+            /// accepts only the canonical encoding of a value and is the
+            /// right mode for untrusted input; lenient mode (`strict =`
+            /// `false`) may accept several encodings of one value.
             ///
             /// # Parameters
             ///
@@ -119,10 +131,34 @@ macro_rules! build_base_enum {
             ///
             /// # Errors
             ///
-            /// Returns an error if the input contains invalid characters for this base
-            /// or if the input is malformed.
+            /// Returns an error if the input contains invalid characters for this base,
+            /// if the input is malformed, or if the body is longer than
+            /// [`crate::MAX_DECODE_INPUT`] bytes
+            /// ([`Error::InputTooLarge`](crate::error::Error::InputTooLarge)).
             #[inline]
             pub fn decode<I: AsRef<str>>(&self, input: I, strict: bool) -> $crate::error::Result<Vec<u8>> {
+                self.decode_with_limit(input, strict, $crate::MAX_DECODE_INPUT)
+            }
+
+            /// Decode the base string (without prefix) back to bytes with an
+            /// explicit per-call input limit.
+            ///
+            /// `max_len` counts the bytes of the encoded body, the part
+            /// after the base code prefix. Inputs longer than `max_len`
+            /// fail with
+            /// [`Error::InputTooLarge`](crate::error::Error::InputTooLarge)
+            /// before any decoder runs, so the quadratic base-x decoders
+            /// (Base10, Base36, Base58) never see an oversized body.
+            ///
+            /// # Errors
+            ///
+            /// Returns an error if the input contains invalid characters for
+            /// this base, if the input is malformed, or if the body is
+            /// longer than `max_len` bytes.
+            #[inline]
+            pub fn decode_with_limit<I: AsRef<str>>(&self, input: I, strict: bool, max_len: usize) -> $crate::error::Result<Vec<u8>> {
+                let input = input.as_ref();
+                $crate::check_decode_len(input.len(), max_len)?;
                 match self {
                     $( Self::$base => $crate::impls::$base::decode(input, strict), )*
                 }
@@ -130,6 +166,8 @@ macro_rules! build_base_enum {
 
             #[inline]
             pub(crate) fn decode_into<I: AsRef<str>>(&self, input: I, strict: bool, buffer: &mut Vec<u8>) -> $crate::error::Result<()> {
+                let input = input.as_ref();
+                $crate::check_decode_len(input.len(), $crate::MAX_DECODE_INPUT)?;
                 match self {
                     $( Self::$base => $crate::impls::$base::decode_into(input, strict, buffer), )*
                 }

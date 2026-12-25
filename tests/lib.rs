@@ -4,7 +4,7 @@ use multi_base::{Base, Base::*, decode, decode_into, encode};
 
 fn encode_decode_assert(input: &[u8], test_cases: Vec<(Base, &str)>) {
     for (base, output) in test_cases {
-        assert_eq!(encode(base, input), output);
+        assert_eq!(encode(base, input).expect("encode"), output);
         assert_eq!(decode(output, true).unwrap(), (base, input.to_vec()));
     }
 }
@@ -30,7 +30,7 @@ fn test_round_trip() {
     ];
 
     for case in test_cases {
-        let encoded = encode(Base58Btc, case);
+        let encoded = encode(Base58Btc, case).expect("encode");
         let decoded = decode(encoded, true).unwrap();
         assert_eq!(decoded, (Base58Btc, case.as_bytes().to_vec()));
     }
@@ -167,20 +167,18 @@ fn case_insensitivity() {
 // Identity Encoding Tests
 // ============================================================================
 
-/// Test that Identity encoding handles invalid UTF-8 gracefully without panicking.
+/// Test that Identity encoding rejects invalid UTF-8 input (MB-03).
 #[test]
 fn identity_encode_invalid_utf8_no_panic() {
     // Invalid UTF-8 sequences
     let invalid_utf8 = vec![0xFF, 0xFE, 0xFD];
 
-    // Should not panic, uses lossy conversion
-    let encoded = encode(Identity, &invalid_utf8);
-
-    // Should start with null byte (Identity code)
-    assert!(encoded.starts_with('\0'));
-
-    // Should contain replacement characters for invalid UTF-8
-    assert!(encoded.contains('\u{FFFD}'));
+    // The Identity codec is lossless only for valid UTF-8: non-UTF-8 input
+    // fails with a structured error instead of being rewritten with U+FFFD.
+    assert!(matches!(
+        encode(Identity, &invalid_utf8),
+        Err(multi_base::Error::IdentityInvalidUtf8)
+    ));
 }
 
 /// Test that Identity encoding properly handles valid UTF-8 including Unicode.
@@ -196,7 +194,7 @@ fn identity_roundtrip_valid_utf8() {
     ];
 
     for input in test_cases {
-        let encoded = encode(Identity, input.as_bytes());
+        let encoded = encode(Identity, input.as_bytes()).expect("encode");
         let (base, decoded) = decode(&encoded, true).unwrap();
         assert_eq!(base, Identity);
         assert_eq!(decoded, input.as_bytes());
@@ -331,7 +329,7 @@ fn error_conversions() {
     assert!(result.is_err());
 }
 
-/// Test that Identity with binary data uses lossy conversion.
+/// Test that Identity with non-UTF-8 binary data fails with an error.
 #[test]
 fn identity_binary_data_lossy() {
     // Test various invalid UTF-8 sequences
@@ -343,15 +341,12 @@ fn identity_binary_data_lossy() {
     ];
 
     for seq in invalid_sequences {
-        // Should not panic
-        let encoded = encode(Identity, &seq);
-
-        // Verify it starts with Identity code
-        assert_eq!(encoded.chars().next().unwrap(), Identity.code());
-
-        // Verify the rest is valid UTF-8 (possibly with replacement characters)
-        let without_code = &encoded[1..];
-        assert!(std::str::from_utf8(without_code.as_bytes()).is_ok());
+        // Identity rejects non-UTF-8 input with a structured error (MB-03);
+        // there is no lossy rewrite of the bytes anymore.
+        assert!(matches!(
+            encode(Identity, &seq),
+            Err(multi_base::Error::IdentityInvalidUtf8)
+        ));
     }
 }
 
@@ -367,15 +362,15 @@ fn test_encode_into_buffer_reuse() {
     let mut buffer = String::new();
 
     // First encoding
-    encode_into(Base58Btc, b"hello", &mut buffer);
+    encode_into(Base58Btc, b"hello", &mut buffer).expect("encode_into");
     assert_eq!(buffer, "zCn8eVZg");
 
     // Reuse buffer for second encoding
-    encode_into(Base64, b"world", &mut buffer);
+    encode_into(Base64, b"world", &mut buffer).expect("encode_into");
     assert_eq!(buffer, "md29ybGQ");
 
     // Reuse buffer for third encoding with different data
-    encode_into(Base16Lower, b"rust", &mut buffer);
+    encode_into(Base16Lower, b"rust", &mut buffer).expect("encode_into");
     assert_eq!(buffer, "f72757374");
 }
 
@@ -403,7 +398,7 @@ fn test_encode_into_all_bases() {
     ];
 
     for base in bases {
-        encode_into(base, input, &mut buffer);
+        encode_into(base, input, &mut buffer).expect("encode_into");
         assert!(buffer.starts_with(base.code()));
         assert_ne!(buffer, "");
     }
@@ -458,10 +453,10 @@ fn test_encode_into_matches_encode() {
     for data in &test_data {
         for base in &bases {
             // Encode with regular encode
-            let expected = encode(*base, data);
+            let expected = encode(*base, data).expect("encode");
 
             // Encode with encode_into
-            encode_into(*base, data, &mut buffer);
+            encode_into(*base, data, &mut buffer).expect("encode_into");
 
             assert_eq!(
                 buffer, expected,
@@ -520,7 +515,7 @@ fn test_encode_into_empty() {
     use multi_base::encode_into;
 
     let mut buffer = String::new();
-    encode_into(Base64, b"", &mut buffer);
+    encode_into(Base64, b"", &mut buffer).expect("encode_into");
     assert_eq!(buffer, "m");
 }
 
@@ -544,7 +539,7 @@ fn test_encode_into_buffer_capacity() {
     let initial_capacity = buffer.capacity();
 
     // Encode small data - shouldn't need more capacity
-    encode_into(Base64, b"hello", &mut buffer);
+    encode_into(Base64, b"hello", &mut buffer).expect("encode_into");
 
     // Capacity should remain the same or higher (never shrinks)
     assert!(buffer.capacity() >= initial_capacity);
@@ -647,7 +642,7 @@ fn test_encoded_string_validates_prefix_only() {
 fn test_encode_to_validated() {
     use multi_base::encode_to_validated;
 
-    let encoded = encode_to_validated(Base58Btc, b"hello");
+    let encoded = encode_to_validated(Base58Btc, b"hello").expect("encode_to_validated");
     assert_eq!(encoded.base(), Base58Btc);
     assert_eq!(encoded.as_str(), "zCn8eVZg");
 
@@ -677,7 +672,7 @@ fn test_encoded_string_all_bases() {
 
     for base in bases {
         // Encode to validated string
-        let encoded = encode_to_validated(base, data);
+        let encoded = encode_to_validated(base, data).expect("encode_to_validated");
         assert_eq!(encoded.base(), base);
 
         // Decode and verify
@@ -760,7 +755,7 @@ fn test_base2_error_handling() {
     }
 
     // Valid case - properly encoded
-    let valid = encode(Base2, b"test");
+    let valid = encode(Base2, b"test").expect("encode");
     assert!(decode(&valid, true).is_ok());
 }
 
@@ -783,7 +778,7 @@ fn test_base8_error_handling() {
     }
 
     // Valid case - properly encoded
-    let valid = encode(Base8, b"test");
+    let valid = encode(Base8, b"test").expect("encode");
     assert!(decode(&valid, true).is_ok());
 }
 
@@ -853,7 +848,7 @@ fn test_base32_error_handling() {
     }
 
     // Valid case - properly encoded
-    let valid = encode(Base32Lower, b"test");
+    let valid = encode(Base32Lower, b"test").expect("encode");
     assert!(decode(&valid, true).is_ok());
 }
 
@@ -922,7 +917,7 @@ fn test_base64_error_handling() {
     }
 
     // Valid case - properly encoded
-    let valid = encode(Base64, b"test");
+    let valid = encode(Base64, b"test").expect("encode");
     assert!(decode(&valid, true).is_ok());
 }
 
@@ -945,7 +940,7 @@ fn test_base64url_error_handling() {
     }
 
     // Valid case - properly encoded
-    let valid = encode(Base64Url, b"test");
+    let valid = encode(Base64Url, b"test").expect("encode");
     assert!(decode(&valid, true).is_ok());
 }
 
@@ -1001,7 +996,7 @@ fn test_all_bases_single_byte() {
     let single_byte = vec![42u8]; // Arbitrary byte
 
     for base in bases {
-        let encoded = encode(base, &single_byte);
+        let encoded = encode(base, &single_byte).expect("encode");
         let (decoded_base, decoded_data) = decode(&encoded, true)
             .unwrap_or_else(|_| panic!("Failed to decode single byte for {base:?}"));
 
@@ -1126,7 +1121,7 @@ fn test_base32z_alphabet() {
     // Does not include uppercase or some confusing chars
 
     let data = b"hello";
-    let encoded = encode(Base32Z, data);
+    let encoded = encode(Base32Z, data).expect("encode");
 
     // Should start with 'h' (Base32Z code)
     assert!(encoded.starts_with('h'));
@@ -1155,7 +1150,7 @@ fn test_concurrent_encoding() {
         .map(|base| {
             let data = Arc::clone(&data);
             thread::spawn(move || {
-                let encoded = encode(base, &*data);
+                let encoded = encode(base, &*data).expect("encode");
                 let (decoded_base, decoded_data) = decode(&encoded, true).unwrap();
                 assert_eq!(decoded_base, base);
                 assert_eq!(decoded_data, *data);
@@ -1214,7 +1209,7 @@ fn test_concurrent_encode_into() {
         .map(|(data, base)| {
             thread::spawn(move || {
                 let mut buffer = String::new();
-                encode_into(base, data, &mut buffer);
+                encode_into(base, data, &mut buffer).expect("encode_into");
 
                 // Verify encoding
                 let (decoded_base, decoded) = decode(&buffer, true).unwrap();
@@ -1280,7 +1275,7 @@ fn test_many_concurrent_operations() {
                 };
 
                 // Encode
-                let encoded = encode(base, &*data);
+                let encoded = encode(base, &*data).expect("encode");
 
                 // Decode
                 let (decoded_base, decoded_data) = decode(&encoded, true).unwrap();
@@ -1371,7 +1366,7 @@ fn test_concurrent_various_data_sizes() {
         .map(|size| {
             thread::spawn(move || {
                 let data: Vec<u8> = (0..size).map(|i| (i % 256) as u8).collect();
-                let encoded = encode(Base64, &data);
+                let encoded = encode(Base64, &data).expect("encode");
                 let (base, decoded) = decode(&encoded, true).unwrap();
                 assert_eq!(base, Base64);
                 assert_eq!(decoded, data);

@@ -1,78 +1,96 @@
 # Security Policy
 
-## Security Review
+## Supported Versions
 
-This document describes the security posture of the `multi-base` crate. It
-gives guidance for users on security considerations.
+| Version | Supported |
+| ------- | --------- |
+| 2.0.x   | :white_check_mark: |
+| < 2.0   | :x: |
 
-## Security Review Results
+## Reporting a Vulnerability
 
-### No Critical Vulnerabilities Found
+Report vulnerabilities by email to dwg@linuxprogrammer.org. Do not file
+public issues in this repo.
 
-The codebase was reviewed for common security issues. No critical
-vulnerabilities were found.
+## Security Review of 2.0.0
+
+This document describes the security posture of the `multi-base` crate
+2.0.0. It gives guidance for users on security considerations.
 
 ### Areas Reviewed
 
-1. Integer Overflow. Safe.
-   - All size calculations use checked arithmetic in debug mode.
-   - Capacity calculations for `String` and `Vec` use addition. The
-     allocation fails before overflow.
-   - Risk: Low. An attack would need near-`usize::MAX` inputs. Memory
-     allocation fails first.
+1. Decode amplification. Fixed in 2.0.0.
+   - The base-x decoders (Base10, Base36, Base58) are quadratic in the
+     length of the encoded body.
+   - Every decode entry point rejects an encoded body longer than
+     `MAX_DECODE_INPUT` (1,048,576 bytes) with `Error::InputTooLarge`
+     before any decoder runs.
+   - Applications that need larger inputs call `decode_with_limit` and
+     give the budget themselves.
+   - Risk: Low. The check is a length compare, so the quadratic path is
+     unreachable at the default limit.
 
-2. Buffer Overflow and Underflow. Safe.
-   - All string slicing uses `char::len_utf8()` for UTF-8 boundary
-     detection.
-   - No unsafe code or manual pointer arithmetic.
-   - Rust bounds checking prevents buffer overflows.
-   - Risk: None. Protected by Rust safety guarantees.
+2. Resource exhaustion. Consider.
+   - Decode inputs over the limit are rejected. Encode inputs consume
+     proportional memory and are not capped in the library.
+   - The `multibase` CLI reads at most 1,048,576 bytes of stdin with
+     `std::io::Read::take` and exits with an error past the cap.
+   - Recommendation: applications that hold untrusted input for encode
+     also set their own size limit.
 
-3. Panic Conditions. Safe.
-   - Identity encoding uses `String::from_utf8_lossy`. No panic on
-     invalid UTF-8.
-   - All decode operations return `Result`.
+3. Input validation. Complete.
    - Empty inputs return `Error::EmptyInput`.
-   - Invalid base codes return `Error::UnknownBase`.
-   - One `.expect()` in `encode_to_validated()`. It cannot fail in
-     practice.
-   - Risk: Minimal. Library functions do not panic on arbitrary input.
-
-4. Resource Exhaustion Attacks. Consider.
-   - No hard limits on input size.
-   - Large inputs consume proportional memory.
-   - Memory allocation failures are handled by the Rust allocator.
-   - Risk: Medium. Applications should set their own size limits.
-   - Recommendation: Applications that process untrusted input should
-     enforce a maximum size limit.
-
-5. Input Validation. Complete.
-   - Empty strings return `Error::EmptyInput`.
-   - Invalid base codes return `Error::UnknownBase`.
-   - Malformed encoded data is rejected by base-specific decoders.
+   - Unknown base codes return `Error::UnknownBase`.
+   - Malformed encoded data is rejected by the base decoders.
    - All validation goes through `Result` types.
    - Risk: None. Input validation at all boundaries.
 
+4. Identity encoding. Fixed in 2.0.0.
+   - Identity is lossless only for valid UTF-8.
+   - `encode` of Identity returns `Error::IdentityInvalidUtf8` for
+     non-UTF-8 input. The crate does not replace invalid bytes with
+     U+FFFD any more.
+   - For data that is not valid UTF-8, use a different base encoding
+     (for example Base64).
+   - Risk: None. The lossy data-loss path is removed.
+
+5. Panic conditions. Safe.
+   - `encode_to_validated` returns a `Result`. The crate has no
+     `.expect()` on the library code paths for arbitrary input.
+   - All decode operations return `Result`.
+   - Empty inputs return `Error::EmptyInput`. Invalid base codes return
+     `Error::UnknownBase`.
+   - Risk: Minimal. Library functions do not panic on arbitrary input.
+
 ## Security Best Practices for Users
 
-### 1. Input Size Limits
+### 1. Strict Decoding
 
-For applications that process untrusted input, set a maximum size limit:
+Use strict decoding for untrusted input. `decode(input, true)` accepts
+only the canonical encoding of a value. Lenient mode
+(`decode(input, false)`) maps several strings to one value, so it is
+not injective. See the crate documentation for details.
+
+### 2. Input Size Limits
+
+Decode inputs are capped at `MAX_DECODE_INPUT` (1 MiB of encoded body)
+by default. For a different budget, use `decode_with_limit`:
 
 ```rust
-const MAX_INPUT_SIZE: usize = 10 * 1024 * 1024; // 10 MB
+use multi_base::{decode_with_limit, MAX_DECODE_INPUT};
 
-fn safe_decode(input: &str) -> Result<(Base, Vec<u8>), Error> {
-    if input.len() > MAX_INPUT_SIZE {
-        return Err(Error::InvalidBaseString);
-    }
-    multi_base::decode(input, true)
-}
+// A 32 MiB budget for a trusted internal service:
+let (base, data) = decode_with_limit(input, true, 32 * MAX_DECODE_INPUT)?;
 ```
 
-### 2. Error Handling
+The same 1 MiB cap applies to the `multibase` CLI stdin reader. The CLI
+trims one trailing newline from piped input and logs input lengths
+only, never input content.
 
-Handle errors. Do not expose detailed error messages to untrusted parties:
+### 3. Error Handling
+
+Handle errors. Do not expose detailed error messages to untrusted
+parties:
 
 ```rust
 match multi_base::decode(untrusted_input, true) {
@@ -81,62 +99,46 @@ match multi_base::decode(untrusted_input, true) {
     }
     Err(_) => {
         // Log the error internally. Return a generic error to the user.
-        eprintln!("Invalid multibase input");
     }
 }
 ```
 
-### 3. Identity Encoding
+### 4. Identity Encoding
 
-The Identity encoding (`\0` prefix) uses lossy UTF-8 conversion:
-
-- Invalid UTF-8 bytes are replaced with the Unicode replacement character
-  (U+FFFD).
-- This prevents panics. Invalid UTF-8 does not round-trip.
-- For binary data that must round-trip, use a different base encoding.
+Identity encodes valid UTF-8 text only:
 
 ```rust
-// For binary data preservation, use Base64 or Base58
-let encoded = multi_base::encode(Base::Base64, binary_data);
-
 // Identity is for UTF-8 text only
-let text_encoded = multi_base::encode(Base::Identity, "valid utf-8 text".as_bytes());
-```
+let text_encoded = multi_base::encode(Base::Identity, b"valid utf-8 text")?;
 
-### 4. Strict vs Permissive Decoding
-
-Use strict decoding for untrusted input:
-
-```rust
-// For untrusted input, use strict mode
-let (base, data) = multi_base::decode(untrusted, true)?;
-
-// Permissive mode allows case-insensitive decoding for some bases
-let (base, data) = multi_base::decode(trusted, false)?;
+// Non-UTF-8 input is an error. Use Base64 for binary data.
+let binary_encoded = multi_base::encode(Base::Base64, binary_data)?;
 ```
 
 ## Security Testing
 
-The crate has 17 security tests in `tests/security.rs`. They cover:
+The crate has 17 security tests in `tests/security.rs` and one test per
+audit finding in `tests/fix_base_audit.rs`. They cover:
 
+- Decode size limits (`Error::InputTooLarge` before the quadratic path).
 - Large input handling (up to 1 MB).
 - Malformed and malicious input patterns.
 - Buffer reuse safety.
 - Concurrent operation safety.
 - Resource exhaustion resistance.
-- Integer overflow safety.
-- Invalid UTF-8 handling.
+- Invalid UTF-8 handling in Identity.
 - Empty and truncated input handling.
 
 Run security tests:
 
 ```bash
 cargo test --test security
+cargo test --test fix_base_audit
 ```
 
 ## Fuzzing
 
-The crate can be fuzzed with `cargo-fuzz`. Fuzz targets:
+The crate is fuzzed with `cargo-fuzz`. Fuzz targets:
 
 1. `fuzz_decode` — Decode arbitrary strings. Checks for panics on any
    input.
@@ -145,7 +147,7 @@ The crate can be fuzzed with `cargo-fuzz`. Fuzz targets:
 3. `fuzz_roundtrip` — Encode and decode round-trip. Checks encode and
    decode consistency.
 
-### Set Up Fuzzing
+The CI fuzz workflow runs a 60 s smoke per target on a weekly schedule.
 
 ```bash
 # Install cargo-fuzz
@@ -161,24 +163,16 @@ cargo fuzz run fuzz_roundtrip
 
 The crate depends on:
 
-- `base-x` (0.2.7) — Variable-radix base encoding.
-- `data-encoding` (2.3.1) — Standard base encodings.
+- `base-x` (0.3) — Variable-radix base encoding.
+- `data-encoding` (2.11) — Standard base encodings.
 - `thiserror` (2.0) — Error handling.
 
 The `Base256Emoji` codec is implemented inline. The external
 `base256emoji` dependency was dropped. See `CHANGELOG.md`.
 
-All dependencies are maintained and used in the Rust ecosystem.
-
-## Reporting Security Issues
-
-If you find a security vulnerability in the `multi-base` crate, report it
-as follows:
-
-1. Do not open a public GitHub issue.
-2. Contact the maintainers by email. See `Cargo.toml` for the address.
-3. Give detailed information about the vulnerability.
-4. Allow reasonable time for a fix before public disclosure.
+CI runs `cargo audit`, `cargo deny check advisories bans sources`
+(`deny.toml` is committed in the repo), and Dependabot updates the
+Cargo and GitHub Actions ecosystems weekly.
 
 ## Security Guarantees
 
@@ -186,18 +180,39 @@ as follows:
 
 - No panics on arbitrary untrusted input.
 - Memory safety. No unsafe code is used.
+- Decode inputs stay under the configured limit.
 - Input validation at all boundaries.
 - Thread-safe operations. All types are `Send + Sync`.
 - Error information without exposure of internal state.
 
 ### What the Crate Does Not Guarantee
 
-- Protection against resource exhaustion. This is an application
-  responsibility.
+- The CLI is hardened for stdin, but shell quoting is the caller's job.
+- An uncapped encode path. Applications that encode untrusted data set
+  their own limits.
 - Constant-time operations. The crate is not for cryptographic use.
-- Perfect round-trip of invalid UTF-8 in Identity encoding.
 
 ## Changelog of Security-Related Changes
+
+### Version 2.0.0
+- Added `MAX_DECODE_INPUT` (1 MiB) and `Error::InputTooLarge`. Every
+  decode entry point checks the encoded body length before the
+  decoders run (this closes the quadratic base-x decode
+  amplification).
+- Added `decode_with_limit` for an explicit per-call budget.
+- Documented the strict and lenient decode modes. Strict stays the
+  default of `EncodedString::decode`.
+- Made `encode` fallible: `try_encode` and `try_encode_into` reject
+  non-UTF-8 Identity input with `Error::IdentityInvalidUtf8`. The
+  lossy U+FFFD rewrite is removed.
+- `encode_to_validated` returns a `Result`. The `.expect()` is
+  removed.
+- The `multibase` CLI caps stdin at 1 MiB with `Read::take`, trims one
+  trailing newline from piped input, and logs input lengths only.
+- Removed the empty `fuzz_target_1` stub from the fuzz package. The
+  three real targets stay and run in CI on a schedule.
+- Updated `serde_json` to 1.0.157, `rustix` to 1.1.6, `serde` to
+  1.0.230, and `pin-project-lite` to 0.2.19 in the lockfile.
 
 ### Version 1.0.3
 - Updated `SECURITY.md` code examples to use `multi_base::` instead of

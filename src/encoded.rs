@@ -147,9 +147,16 @@ impl EncodedString {
 
     /// Decode this validated multibase string.
     ///
-    /// This performs the actual decoding of the data. Unlike construction,
-    /// which only validates the base code prefix, this method validates and
-    /// decodes the entire encoded data.
+    /// This performs the actual decoding of the data. Decoding is strict:
+    /// only the canonical encoding of a value is accepted, which is the
+    /// right mode for untrusted input. Use
+    /// [`decode_with_strictness`](Self::decode_with_strictness) for the
+    /// documented lenient mode.
+    ///
+    /// The encoded body may hold at most [`MAX_DECODE_INPUT`](crate::MAX_DECODE_INPUT)
+    /// bytes; larger strings fail with
+    /// [`Error::InputTooLarge`](crate::Error::InputTooLarge) before any
+    /// decoder runs.
     ///
     /// # Examples
     ///
@@ -159,6 +166,9 @@ impl EncodedString {
     /// let encoded = EncodedString::new("zCn8eVZg").unwrap();
     /// let decoded = encoded.decode().unwrap();
     /// assert_eq!(decoded, b"hello");
+    ///
+    /// // Strict mode rejects the non-canonical Base16 variant `faBCD`:
+    /// assert!(EncodedString::new("faBCD").unwrap().decode().is_err());
     /// ```
     ///
     /// # Errors
@@ -172,23 +182,42 @@ impl EncodedString {
 
     /// Decode this validated multibase string with strictness control.
     ///
-    /// When `strict` is `false`, some bases allow case-insensitive decoding
-    /// or other permissive behaviors.
+    /// The `strict` flag selects the acceptance contract:
+    ///
+    /// - Strict (`strict = true`) accepts only the canonical encoding of a
+    ///   value. It is the right mode for untrusted input and the behavior
+    ///   of [`decode`](Self::decode).
+    /// - Lenient (`strict = false`) maps several strings to one value, so
+    ///   it is not injective: the Base16 strings `fabcd` and `faBCD` both
+    ///   decode to `[0xab, 0xcd]`. Use it only when the caller wants the
+    ///   permissive behavior knowingly.
+    ///
+    /// The encoded body may hold at most
+    /// [`MAX_DECODE_INPUT`](crate::MAX_DECODE_INPUT) bytes; larger strings
+    /// fail with [`Error::InputTooLarge`](crate::Error::InputTooLarge)
+    /// before any decoder runs.
     ///
     /// # Examples
     ///
     /// ```
     /// use multi_base::EncodedString;
     ///
-    /// // Case-insensitive decoding for some bases
-    /// let encoded = EncodedString::new("FaB").unwrap(); // Base16Upper with mixed case
-    /// let decoded = encoded.decode_with_strictness(false).unwrap();
-    /// assert_eq!(decoded, b"\xab");
+    /// // Lenient decoding accepts the mixed-case Base16 variant...
+    /// let encoded = EncodedString::new("faBCD").unwrap();
+    /// assert_eq!(
+    ///     encoded.decode_with_strictness(false).unwrap(),
+    ///     vec![0xab, 0xcd]
+    /// );
+    ///
+    /// // ...while strict decoding keeps rejecting it.
+    /// assert!(encoded.decode_with_strictness(true).is_err());
     /// ```
     ///
     /// # Errors
     ///
-    /// Returns an error if the encoded data is malformed for the detected base.
+    /// Returns an error if the encoded data is malformed for the detected
+    /// base, or if the body exceeds
+    /// [`MAX_DECODE_INPUT`](crate::MAX_DECODE_INPUT) bytes.
     #[inline]
     pub fn decode_with_strictness(&self, strict: bool) -> Result<Vec<u8>> {
         let code_len = self.base.code().len_utf8();
@@ -263,6 +292,11 @@ impl From<EncodedString> for String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // The tests below use `format!` and `String::to_string`, whose traits
+    // and macros are only in scope with `alloc` under `no_std`.
+    #[cfg(not(feature = "std"))]
+    use alloc::{format, string::ToString};
 
     #[test]
     fn test_new_valid() {
