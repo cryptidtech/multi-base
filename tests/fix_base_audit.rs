@@ -46,11 +46,12 @@ const CLI_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/cli");
 /// and fails to link on some CI runners; reusing an already-built
 /// binary avoids it.
 fn cli_binary() -> Option<String> {
-    if let Some(path) = std::env::var("MB05_CLI_BIN")
-        .ok()
-        .filter(|path| !path.is_empty())
-    {
-        return Some(path);
+    let explicit = std::env::var("MB05_CLI_BIN");
+    if let Some(path) = explicit.as_deref().ok().filter(|path| !path.is_empty()) {
+        if std::path::Path::new(path).exists() {
+            return Some(path.to_string());
+        }
+        eprintln!("MB05_CLI_BIN is set but the binary is missing: {path}");
     }
     let subdir = current_target_triple()
         .map_or_else(|| "debug".to_string(), |triple| format!("{triple}/debug"));
