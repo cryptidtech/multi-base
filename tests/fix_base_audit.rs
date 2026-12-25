@@ -27,6 +27,47 @@ use multi_base::{
 
 const CLI_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/cli");
 
+/// Locate an already-built `multibase` CLI binary for the CLI tests, in
+/// order:
+///
+/// 1. `MB05_CLI_BIN`: an explicit path from CI or the developer;
+/// 2. `target/<triple>/debug/multibase` (or `target/debug/multibase` for
+///    a default-host build): a binary the CI job built for the matrix
+///    target before running the tests;
+/// 3. `cli/target/<triple>/debug/multibase` (and the default-host
+///    variant): a binary produced with a `cd cli && cargo build`, which
+///    lands in the CLI workspace's own target directory.
+///
+/// `None` falls back to a nested `cargo run` carrying the outer target
+/// triple (see [`current_target_triple`]).
+///
+/// A nested build inside a cross-compiled test job resolves the nested
+/// build's host toolchain through the test process' own architecture,
+/// and fails to link on some CI runners; reusing an already-built
+/// binary avoids it.
+fn cli_binary() -> Option<String> {
+    if let Some(path) = std::env::var("MB05_CLI_BIN")
+        .ok()
+        .filter(|path| !path.is_empty())
+    {
+        return Some(path);
+    }
+    let subdir = current_target_triple()
+        .map_or_else(|| "debug".to_string(), |triple| format!("{triple}/debug"));
+    let manifest = env!("CARGO_MANIFEST_DIR");
+    let mut candidates = vec![
+        format!("{manifest}/target/{subdir}/multibase"),
+        format!("{manifest}/cli/target/{subdir}/multibase"),
+    ];
+    if subdir != "debug" {
+        candidates.push(format!("{manifest}/target/debug/multibase"));
+        candidates.push(format!("{manifest}/cli/target/debug/multibase"));
+    }
+    candidates
+        .into_iter()
+        .find(|path| std::path::Path::new(path).exists())
+}
+
 /// The target triple of the current test build, derived from the test
 /// binary path (`<target-dir>/<triple>/debug/deps/...` under
 /// `cargo test --target <triple>`). `None` for a default-host build,
@@ -56,26 +97,29 @@ struct CliRun {
     stderr: Vec<u8>,
 }
 
-/// Run the `multibase` CLI binary through a nested `cargo run`. The
-/// nested build carries the same `--target` triple as the outer test
-/// build (see [`current_target_triple`]): cross-compiled CI jobs run
-/// under a different host than the matrix target, and a default-host
-/// nested build fails to link there.
+/// Run the `multibase` CLI binary: prefer an already-built binary (see
+/// [`cli_binary`]); when none exists, build it through a nested
+/// `cargo run` that carries the same `--target` triple as the outer
+/// test build.
 ///
 /// A large `stdin` payload never blocks the test: the writer runs in a
 /// separate thread and ignores `EPIPE`, which happens when the child exits
 /// early after rejecting the capped input.
 fn run_cli(args: &[&str], stdin: Option<Vec<u8>>, debug_logs: bool) -> CliRun {
-    let mut cmd = Command::new("cargo");
-    cmd.current_dir(CLI_DIR)
-        .args(["run", "--quiet", "--bin", "multibase"]);
-    if let Some(triple) = current_target_triple() {
-        cmd.args(["--target", &triple]);
-    }
-    cmd.arg("--")
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    let mut cmd = cli_binary().map_or_else(
+        || {
+            let mut cmd = Command::new("cargo");
+            cmd.current_dir(CLI_DIR)
+                .args(["run", "--quiet", "--bin", "multibase"]);
+            if let Some(triple) = current_target_triple() {
+                cmd.args(["--target", &triple]);
+            }
+            cmd.arg("--");
+            cmd
+        },
+        Command::new,
+    );
+    cmd.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());
     if debug_logs {
         cmd.env("RUST_LOG", "debug");
     }

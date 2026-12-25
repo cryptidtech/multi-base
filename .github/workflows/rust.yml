@@ -70,6 +70,16 @@ jobs:
       - name: Build
         run: cargo +${{ matrix.rust }} build --verbose --all-features --target ${{ matrix.target }}
 
+      - name: Build CLI for tests
+        # The CLI tests run the `multibase` binary. The `cli` package is
+        # its own workspace outside the crate's target directory, so the
+        # Build step above does not produce it; build it here for the
+        # matrix target. The tests then reuse this binary instead of a
+        # nested `cargo run` build, whose host toolchain resolution
+        # cannot link on every runner (no x86_64 libxcrun slices under
+        # Rosetta on the mac runners).
+        run: cargo +${{ matrix.rust }} build --locked --quiet --manifest-path cli/Cargo.toml --target ${{ matrix.target }}
+
       - name: Run tests
         if: matrix.run-tests
         # The test list enables every feature except the three slow gates,
@@ -116,6 +126,16 @@ jobs:
 
       - name: Build
         run: cargo +${{ matrix.rust }} build --verbose --all-features --target ${{ matrix.target }}
+
+      - name: Build CLI for tests
+        # The CLI tests run the `multibase` binary. The `cli` package is
+        # its own workspace outside the crate's target directory, so the
+        # Build step above does not produce it; build it here for the
+        # matrix target. The tests then reuse this binary instead of a
+        # nested `cargo run` build, whose host toolchain resolution runs
+        # through the test's own architecture under Rosetta and fails to
+        # load the x86_64 CommandLineTools slices.
+        run: cargo +${{ matrix.rust }} build --locked --quiet --manifest-path cli/Cargo.toml --target ${{ matrix.target }}
 
       - name: Run tests
         if: matrix.run-tests
