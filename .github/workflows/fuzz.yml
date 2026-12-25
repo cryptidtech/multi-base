@@ -18,7 +18,12 @@ permissions:
 jobs:
   fuzz:
     name: Fuzz smoke (${{ matrix.target }})
-    runs-on: [self-hosted, linux, x64]
+    # The fuzz targets link libFuzzer's C++ runtime and the fuzz-crate
+    # clippy lint compiles it too, but the self-hosted linux runner
+    # ships no C++ toolchain (no c++/g++/clang++ and no sudo), so the
+    # matrix runs on the macOS runner, whose CommandLineTools provide
+    # clang++ for the runner's native target.
+    runs-on: [self-hosted, macos, arm64]
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     strategy:
       fail-fast: false
