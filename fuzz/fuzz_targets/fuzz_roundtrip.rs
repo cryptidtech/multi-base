@@ -40,8 +40,12 @@ fuzz_target!(|data: &[u8]| {
     };
 
     for base in &bases {
-        // Encode the data
-        let encoded = multi_base::encode(*base, limited_data);
+        // Encode the data. Only the Identity encoder can fail, and only on
+        // non-UTF-8 input; such input has no Identity round-trip contract.
+        let Ok(encoded) = multi_base::encode(*base, limited_data) else {
+            assert_eq!(*base, Base::Identity);
+            continue;
+        };
 
         // Decode it back
         if let Ok((decoded_base, decoded_data)) = multi_base::decode(&encoded, true) {
@@ -56,14 +60,14 @@ fuzz_target!(|data: &[u8]| {
 
         // Test with buffer reuse
         let mut encode_buffer = String::new();
-        multi_base::encode_into(*base, limited_data, &mut encode_buffer);
+        if multi_base::encode_into(*base, limited_data, &mut encode_buffer).is_ok() {
+            let mut decode_buffer = Vec::new();
+            if let Ok(decoded_base) = multi_base::decode_into(&encode_buffer, true, &mut decode_buffer) {
+                assert_eq!(decoded_base, *base);
 
-        let mut decode_buffer = Vec::new();
-        if let Ok(decoded_base) = multi_base::decode_into(&encode_buffer, true, &mut decode_buffer) {
-            assert_eq!(decoded_base, *base);
-
-            if *base != Base::Identity || std::str::from_utf8(limited_data).is_ok() {
-                assert_eq!(&decode_buffer[..], limited_data);
+                if *base != Base::Identity || std::str::from_utf8(limited_data).is_ok() {
+                    assert_eq!(&decode_buffer[..], limited_data);
+                }
             }
         }
     }

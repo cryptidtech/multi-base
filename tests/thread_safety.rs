@@ -173,7 +173,7 @@ fn concurrent_encoding_correctness() {
     for _ in 0..10 {
         let data = Arc::clone(&test_data);
         let handle = thread::spawn(move || {
-            let encoded = multi_base::encode(Base::Base64, &*data);
+            let encoded = multi_base::encode(Base::Base64, &*data).expect("encode");
             assert!(encoded.starts_with('m'));
             encoded
         });
@@ -252,7 +252,7 @@ fn concurrent_encode_into_thread_local_buffers() {
             // Each thread has its own buffer
             let mut buffer = String::new();
             for _ in 0..100 {
-                multi_base::encode_into(Base::Base64, &*data, &mut buffer);
+                multi_base::encode_into(Base::Base64, &*data, &mut buffer).expect("encode_into");
                 assert!(buffer.starts_with('m'));
             }
             i
@@ -315,7 +315,7 @@ fn concurrent_multi_base_operations() {
     for base in bases {
         let handle = thread::spawn(move || {
             let data = b"concurrent test data";
-            let encoded = multi_base::encode(base, data);
+            let encoded = multi_base::encode(base, data).expect("encode");
             let (decoded_base, decoded) = multi_base::decode(&encoded, true).unwrap();
             assert_eq!(decoded_base, base);
             assert_eq!(&decoded[..], data);
@@ -425,7 +425,7 @@ fn stress_test_concurrent_operations() {
         let handle = thread::spawn(move || {
             for i in 0..100 {
                 let data = format!("data{i}");
-                let encoded = multi_base::encode(Base::Base64, data.as_bytes());
+                let encoded = multi_base::encode(Base::Base64, data.as_bytes()).expect("encode");
                 let (base, decoded) = multi_base::decode(&encoded, true).unwrap();
                 assert_eq!(base, Base::Base64);
                 assert_eq!(decoded, data.as_bytes());

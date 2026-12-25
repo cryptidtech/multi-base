@@ -55,7 +55,8 @@ use std::{collections::HashMap, sync::OnceLock};
 /// # Error Handling
 ///
 /// Decoding errors from `data-encoding` are automatically converted to the
-/// crate's `Error` type via the `?` operator.
+/// crate's `Error` type via the `?` operator. The generated `encode()` is
+/// infallible for these bases; only the `Identity` codec can fail.
 macro_rules! derive_base_encoding {
     ( $(#[$doc:meta] $type:ident, $encoding:expr, $permissive:expr;)* ) => {
         $(
@@ -65,8 +66,8 @@ macro_rules! derive_base_encoding {
 
             impl BaseCodec for $type {
                 #[inline]
-                fn encode<I: AsRef<[u8]>>(input: I) -> String {
-                    $encoding.encode(input.as_ref())
+                fn encode<I: AsRef<[u8]>>(input: I) -> $crate::error::Result<String> {
+                    Ok($encoding.encode(input.as_ref()))
                 }
 
                 #[inline]
@@ -144,7 +145,8 @@ macro_rules! derive_base_encoding {
 /// # Error Handling
 ///
 /// Decoding errors from `base-x` are automatically converted to the
-/// crate's `Error` type via the `?` operator.
+/// crate's `Error` type via the `?` operator. The generated `encode()` is
+/// infallible for these bases; only the `Identity` codec can fail.
 macro_rules! derive_base_x {
     ( $(#[$doc:meta] $type:ident, $encoding:expr, $permissive:expr;)* ) => {
         $(
@@ -154,8 +156,8 @@ macro_rules! derive_base_x {
 
             impl BaseCodec for $type {
                 #[inline]
-                fn encode<I: AsRef<[u8]>>(input: I) -> String {
-                    base_x::encode($encoding, input.as_ref())
+                fn encode<I: AsRef<[u8]>>(input: I) -> $crate::error::Result<String> {
+                    Ok(base_x::encode($encoding, input.as_ref()))
                 }
 
                 #[inline]
@@ -173,7 +175,12 @@ macro_rules! derive_base_x {
 
 pub trait BaseCodec {
     /// Encode with the given byte slice.
-    fn encode<I: AsRef<[u8]>>(input: I) -> String;
+    ///
+    /// Fails for [`Identity`](struct@Identity) when the input is not valid
+    /// UTF-8: identity is lossless only for valid UTF-8, and the old lossy
+    /// conversion silently rewrote invalid bytes to U+FFFD. All other
+    /// bases encode infallibly.
+    fn encode<I: AsRef<[u8]>>(input: I) -> Result<String>;
 
     /// Decode with the given string.
     fn decode<I: AsRef<str>>(input: I, strict: bool) -> Result<Vec<u8>>;
@@ -191,29 +198,34 @@ pub trait BaseCodec {
 ///
 /// # Encoding Behavior
 ///
-/// When encoding with Identity, the input bytes are interpreted as UTF-8.
-/// Invalid UTF-8 sequences are replaced with the Unicode replacement character (U+FFFD).
-/// This uses [`String::from_utf8_lossy`] to ensure the operation never panics.
+/// Identity is lossless for valid UTF-8 input: the bytes pass through
+/// unmodified. Non-UTF-8 input is rejected with
+/// [`Error::IdentityInvalidUtf8`](crate::error::Error::IdentityInvalidUtf8)
+/// instead of being silently rewritten with the Unicode replacement
+/// character (U+FFFD).
 ///
-/// # Round-Trip Safety (Known Limitation)
+/// # Round-Trip Safety
 ///
-/// Identity encoding is **not round-trip safe** for arbitrary binary data:
-/// `decode(encode(bytes)) != bytes` whenever `bytes` is not valid UTF-8,
-/// because the invalid bytes are replaced with U+FFFD on encode and never
-/// recovered on decode. Callers that need to preserve exact binary data
-/// must use a different base encoding (e.g. Base64) instead of Identity.
+/// Identity encoding round-trips byte for byte for valid UTF-8. Bytes that
+/// are not valid UTF-8 cannot be encoded with Identity at all; callers
+/// that may hold binary data must use a different based encoding (for
+/// example Base64) instead of Identity.
 ///
 /// # Security Note
 ///
-/// If you need to preserve exact binary data, consider using a different base encoding
-/// like Base64 instead of Identity.
+/// The old lossy conversion made Identity a data-loss channel on arbitrary
+/// binary input. Callers that need to carry exact binary data keep it
+/// lossless by using another base encoding like Base64.
 #[derive(PartialEq, Eq, Clone, Copy, Debug)]
 pub struct Identity;
 
 impl BaseCodec for Identity {
-    fn encode<I: AsRef<[u8]>>(input: I) -> String {
-        // Lossy conversion prevents panics on invalid UTF-8 binary data.
-        String::from_utf8_lossy(input.as_ref()).into_owned()
+    fn encode<I: AsRef<[u8]>>(input: I) -> Result<String> {
+        // Identity is lossless only for valid UTF-8. Reject anything else
+        // instead of silently substituting U+FFFD.
+        core::str::from_utf8(input.as_ref())
+            .map(String::from)
+            .map_err(|_| crate::error::Error::IdentityInvalidUtf8)
     }
 
     fn decode<I: AsRef<str>>(input: I, _strict: bool) -> Result<Vec<u8>> {
@@ -254,17 +266,17 @@ fn emoji_decode_map() -> &'static HashMap<char, u8> {
 }
 
 impl BaseCodec for Base256Emoji {
-    fn encode<I: AsRef<[u8]>>(input: I) -> String {
+    fn encode<I: AsRef<[u8]>>(input: I) -> Result<String> {
         #[cfg(feature = "std")]
         {
             let chars = emoji_chars();
-            input.as_ref().iter().map(|&b| chars[b as usize]).collect()
+            Ok(input.as_ref().iter().map(|&b| chars[b as usize]).collect())
         }
 
         #[cfg(not(feature = "std"))]
         {
             let chars: Vec<char> = EMOJI_ALPHABET.chars().collect();
-            input.as_ref().iter().map(|&b| chars[b as usize]).collect()
+            Ok(input.as_ref().iter().map(|&b| chars[b as usize]).collect())
         }
     }
 
@@ -393,8 +405,8 @@ derive_base_x! {
 pub struct Base36Lower;
 
 impl BaseCodec for Base36Lower {
-    fn encode<I: AsRef<[u8]>>(input: I) -> String {
-        base_x::encode(encoding::BASE36_LOWER, input.as_ref())
+    fn encode<I: AsRef<[u8]>>(input: I) -> Result<String> {
+        Ok(base_x::encode(encoding::BASE36_LOWER, input.as_ref()))
     }
 
     fn decode<I: AsRef<str>>(input: I, strict: bool) -> Result<Vec<u8>> {
@@ -416,8 +428,8 @@ impl BaseCodec for Base36Lower {
 pub struct Base36Upper;
 
 impl BaseCodec for Base36Upper {
-    fn encode<I: AsRef<[u8]>>(input: I) -> String {
-        base_x::encode(encoding::BASE36_UPPER, input.as_ref())
+    fn encode<I: AsRef<[u8]>>(input: I) -> Result<String> {
+        Ok(base_x::encode(encoding::BASE36_UPPER, input.as_ref()))
     }
 
     fn decode<I: AsRef<str>>(input: I, strict: bool) -> Result<Vec<u8>> {

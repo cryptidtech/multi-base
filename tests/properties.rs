@@ -5,7 +5,9 @@
 
 #![allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 
-use multi_base::{Base, decode, decode_into, encode, encode_into};
+use multi_base::{
+    Base, MAX_DECODE_INPUT, decode, decode_into, decode_with_limit, encode, encode_into,
+};
 use proptest::prelude::*;
 
 // Configure proptest to run fewer cases for faster tests
@@ -53,7 +55,7 @@ proptest! {
         }
         let base = bases[base_idx % bases.len()];
 
-        let encoded = encode(base, &data);
+        let encoded = encode(base, &data).expect("encode");
         let (decoded_base, decoded) = decode(&encoded, true)
             .expect("decode of valid encoding should succeed");
 
@@ -85,7 +87,7 @@ proptest! {
         }
         let base = bases[base_idx % bases.len()];
 
-        let encoded = encode(base, &data);
+        let encoded = encode(base, &data).expect("encode");
         let code = base.code();
         prop_assert!(encoded.starts_with(code),
             "encoded string should start with base code {:?}", code);
@@ -101,8 +103,8 @@ proptest! {
         let base = bases[base_idx % bases.len()];
         let mut buffer = String::new();
 
-        let expected = encode(base, &data);
-        encode_into(base, &data, &mut buffer);
+        let expected = encode(base, &data).expect("encode");
+        encode_into(base, &data, &mut buffer).expect("encode_into");
         prop_assert_eq!(&buffer, &expected, "encode_into mismatch for {:?}", base);
     }
 
@@ -116,7 +118,7 @@ proptest! {
         let base = bases[base_idx % bases.len()];
         let mut buffer = Vec::new();
 
-        let encoded = encode(base, &data);
+        let encoded = encode(base, &data).expect("encode");
 
         // Use regular decode
         let (expected_base, expected_data) = decode(&encoded, true)
@@ -140,8 +142,8 @@ proptest! {
         }
         let base = bases[base_idx % bases.len()];
 
-        let encoded1 = encode(base, &data);
-        let encoded2 = encode(base, &data);
+        let encoded1 = encode(base, &data).expect("encode");
+        let encoded2 = encode(base, &data).expect("encode");
         prop_assert_eq!(encoded1, encoded2,
             "encoding should be deterministic for {:?}", base);
     }
@@ -155,7 +157,7 @@ proptest! {
         }
         let base = bases[base_idx % bases.len()];
 
-        let encoded = encode(base, []);
+        let encoded = encode(base, []).expect("encode");
         let (decoded_base, decoded) = decode(&encoded, true)
             .expect("decode of empty should succeed");
 
@@ -172,7 +174,7 @@ proptest! {
         }
         let base = bases[base_idx % bases.len()];
 
-        let encoded = encode(base, &data);
+        let encoded = encode(base, &data).expect("encode");
 
         // If strict decode succeeds, permissive should also succeed
         if let Ok((strict_base, strict_data)) = decode(&encoded, true) {
@@ -198,7 +200,7 @@ proptest! {
 
         for data in &data_sets {
             // Encode with buffer reuse
-            encode_into(base, data, &mut encode_buffer);
+            encode_into(base, data, &mut encode_buffer).expect("encode_into");
             let encoded_copy = encode_buffer.clone();
 
             // Decode with buffer reuse
@@ -222,7 +224,7 @@ proptest! {
         let base = bases[base_idx % bases.len()];
 
         // Encode to validated
-        let encoded = encode_to_validated(base, &data);
+        let encoded = encode_to_validated(base, &data).expect("encode_to_validated");
         prop_assert_eq!(encoded.base(), base);
 
         // Decode should work
@@ -243,7 +245,7 @@ proptest! {
 fn test_all_ascii_chars_in_base64() {
     // Test that all ASCII printable characters can be encoded/decoded
     let ascii: Vec<u8> = (32..127).collect();
-    let encoded = encode(Base::Base64, &ascii);
+    let encoded = encode(Base::Base64, &ascii).expect("encode");
     let (_, decoded) = decode(&encoded, true).unwrap();
     assert_eq!(decoded, ascii);
 }
@@ -254,7 +256,7 @@ fn test_all_bytes_in_various_bases() {
     let all_bytes: Vec<u8> = (0..=255).collect();
 
     for base in all_bases() {
-        let encoded = encode(base, &all_bytes);
+        let encoded = encode(base, &all_bytes).expect("encode");
         let (decoded_base, decoded) =
             decode(&encoded, true).unwrap_or_else(|_| panic!("decode failed for {base:?}"));
         assert_eq!(base, decoded_base);
@@ -268,8 +270,11 @@ fn test_large_data_roundtrip() {
     let large_data: Vec<u8> = (0..1_000_000).map(|i| (i % 256) as u8).collect();
 
     for base in [Base::Base16Lower, Base::Base64] {
-        let encoded = encode(base, &large_data);
-        let (decoded_base, decoded) = decode(&encoded, true).unwrap();
+        let encoded = encode(base, &large_data).expect("encode");
+        // The encoded bodies (2 MB for Base16, ~1.37 MB for Base64) exceed
+        // the default decode limit; these tests opt out explicitly.
+        let (decoded_base, decoded) =
+            decode_with_limit(&encoded, true, 4 * MAX_DECODE_INPUT).unwrap();
         assert_eq!(base, decoded_base);
         assert_eq!(large_data.len(), decoded.len());
         assert_eq!(large_data[..1000], decoded[..1000]); // Check first 1KB
@@ -282,8 +287,8 @@ fn test_large_data_roundtrip() {
 fn test_base58_large_data() {
     // Test Base58 with 1MB (this is slow, hence ignored by default)
     let large_data: Vec<u8> = (0..1_000_000).map(|i| (i % 256) as u8).collect();
-    let encoded = encode(Base::Base58Btc, &large_data);
-    let (decoded_base, decoded) = decode(&encoded, true).unwrap();
+    let encoded = encode(Base::Base58Btc, &large_data).expect("encode");
+    let (decoded_base, decoded) = decode_with_limit(&encoded, true, 4 * MAX_DECODE_INPUT).unwrap();
     assert_eq!(Base::Base58Btc, decoded_base);
     assert_eq!(large_data.len(), decoded.len());
 }
@@ -305,7 +310,7 @@ fn test_base58_roundtrip() {
 
     for base in [Base::Base58Btc, Base::Base58Flickr] {
         for data in &test_cases {
-            let encoded = encode(base, data);
+            let encoded = encode(base, data).expect("encode");
             let (decoded_base, decoded) = decode(&encoded, true).unwrap_or_else(|_| {
                 panic!("decode failed for {:?} with data len {}", base, data.len())
             });
@@ -328,7 +333,7 @@ fn test_base256emoji_roundtrip() {
     ];
 
     for data in &test_cases {
-        let encoded = encode(Base::Base256Emoji, data);
+        let encoded = encode(Base::Base256Emoji, data).expect("encode");
         let (decoded_base, decoded) = decode(&encoded, true).unwrap_or_else(|_| {
             panic!(
                 "decode failed for Base256Emoji with data len {}",

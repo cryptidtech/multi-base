@@ -106,7 +106,7 @@ fn bench_encode_into(c: &mut Criterion) {
             |b, &base| {
                 let mut buffer = String::new();
                 b.iter(|| {
-                    encode_into(black_box(base), black_box(&data), &mut buffer);
+                    let _ = encode_into(black_box(base), black_box(&data), &mut buffer);
                     black_box(&buffer);
                 });
             },
@@ -121,9 +121,9 @@ fn bench_decode_into(c: &mut Criterion) {
     let mut rng = rand::rng();
     let data: Vec<u8> = (0..1024).map(|_| rng.random()).collect();
 
-    let encoded_base16 = encode(Base::Base16Lower, &data);
-    let encoded_base32 = encode(Base::Base32Lower, &data);
-    let encoded_base64 = encode(Base::Base64, &data);
+    let encoded_base16 = encode(Base::Base16Lower, &data).expect("encode");
+    let encoded_base32 = encode(Base::Base32Lower, &data).expect("encode");
+    let encoded_base64 = encode(Base::Base64, &data).expect("encode");
 
     let mut group = c.benchmark_group("decode_into");
 
@@ -172,7 +172,7 @@ fn bench_roundtrip(c: &mut Criterion) {
             base,
             |b, &base| {
                 b.iter(|| {
-                    let encoded = encode(black_box(base), black_box(&data));
+                    let encoded = encode(black_box(base), black_box(&data)).expect("encode");
                     let (decoded_base, decoded_data) = decode(black_box(&encoded), false).unwrap();
                     black_box((decoded_base, decoded_data));
                 });
@@ -255,7 +255,7 @@ fn bench_encoded_string(c: &mut Criterion) {
     });
 
     // Benchmark EncodedString::new (parsing)
-    let encoded_str = encode(Base::Base64, &data);
+    let encoded_str = encode(Base::Base64, &data).expect("encode");
     group.bench_function("parse", |b| {
         b.iter(|| {
             let _ = black_box(multi_base::parse_encoded(black_box(&encoded_str)).unwrap());
@@ -263,7 +263,7 @@ fn bench_encoded_string(c: &mut Criterion) {
     });
 
     // Benchmark EncodedString::decode
-    let encoded = encode_to_validated(Base::Base64, &data);
+    let encoded = encode_to_validated(Base::Base64, &data).expect("encode_to_validated");
     group.bench_function("decode", |b| {
         b.iter(|| {
             let _ = black_box(encoded.decode().unwrap());
@@ -310,7 +310,7 @@ fn bench_encode_comparison(c: &mut Criterion) {
     group.bench_function("encode_into", |b| {
         let mut buffer = String::new();
         b.iter(|| {
-            encode_into(Base::Base64, black_box(&data), &mut buffer);
+            let _ = encode_into(Base::Base64, black_box(&data), &mut buffer);
             black_box(&buffer);
         });
     });
@@ -328,7 +328,7 @@ fn bench_encode_comparison(c: &mut Criterion) {
         let mut buffer = String::new();
         b.iter(|| {
             for _ in 0..10 {
-                encode_into(Base::Base64, black_box(&data), &mut buffer);
+                let _ = encode_into(Base::Base64, black_box(&data), &mut buffer);
                 black_box(&buffer);
             }
         });

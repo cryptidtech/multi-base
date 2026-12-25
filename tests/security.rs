@@ -5,7 +5,9 @@
 //! These tests verify that the library handles potentially malicious or
 //! adversarial inputs safely without panicking or exhibiting undefined behavior.
 
-use multi_base::{Base, decode, decode_into, encode, encode_into};
+use multi_base::{
+    Base, Error, MAX_DECODE_INPUT, decode, decode_into, decode_with_limit, encode, encode_into,
+};
 
 /// Tests that very large inputs don't cause panics or undefined behavior.
 #[test]
@@ -13,14 +15,15 @@ fn test_large_input_encoding() {
     // Test encoding a large input (1 MB - reduced from 10MB for test speed)
     let large_input = vec![0xAB; 1024 * 1024];
 
-    // Should not panic
-    let encoded = encode(Base::Base64, &large_input);
+    // Should not panic (Base64 encodes infallibly)
+    let encoded = encode(Base::Base64, &large_input).expect("encode");
 
     // Verify it starts with correct prefix
     assert!(encoded.starts_with('m'));
 
-    // Verify round-trip
-    let (base, decoded) = decode(&encoded, true).unwrap();
+    // Verify round-trip. The encoded body (~1.4 MB) is above the default
+    // decode limit, so this test opts out with an explicit budget.
+    let (base, decoded) = decode_with_limit(&encoded, true, 2 * MAX_DECODE_INPUT).unwrap();
     assert_eq!(base, Base::Base64);
     assert_eq!(decoded, large_input);
 }
@@ -32,7 +35,7 @@ fn test_large_input_with_buffer_reuse() {
     let large_input = vec![0xCD; 100 * 1024];
 
     let mut encode_buffer = String::new();
-    encode_into(Base::Base64, &large_input, &mut encode_buffer);
+    encode_into(Base::Base64, &large_input, &mut encode_buffer).expect("encode_into");
     assert!(encode_buffer.starts_with('m'));
 
     let mut decode_buffer = Vec::new();
@@ -51,16 +54,16 @@ fn test_single_byte_maximum() {
         let input = vec![byte];
 
         for base in all_bases() {
-            let encoded = encode(base, &input);
-            let (decoded_base, decoded) = decode(&encoded, true).unwrap();
-            assert_eq!(decoded_base, base);
-
-            // Identity encoding with invalid UTF-8 won't round-trip perfectly
-            // due to lossy conversion (replacement character)
+            // Identity rejects bytes that are not valid UTF-8 instead of
+            // replacing them with U+FFFD (MB-03).
             if base == Base::Identity && std::str::from_utf8(&input).is_err() {
-                // Skip round-trip check for invalid UTF-8 in Identity encoding
+                assert!(encode(Base::Identity, &input).is_err());
                 continue;
             }
+
+            let encoded = encode(base, &input).expect("encode");
+            let (decoded_base, decoded) = decode(&encoded, true).unwrap();
+            assert_eq!(decoded_base, base);
 
             assert_eq!(decoded, input, "Failed for base {base:?} with byte {byte}");
         }
@@ -73,7 +76,7 @@ fn test_empty_input_encoding() {
     let empty: &[u8] = &[];
 
     for base in all_bases() {
-        let encoded = encode(base, empty);
+        let encoded = encode(base, empty).expect("encode");
         let (decoded_base, decoded) = decode(&encoded, true).unwrap();
         assert_eq!(decoded_base, base);
         assert_eq!(decoded, empty);
@@ -101,7 +104,7 @@ fn test_malformed_prefix_rejection() {
 #[test]
 fn test_truncated_data_rejection() {
     // Encode valid data
-    let valid_encoded = encode(Base::Base64, b"hello world");
+    let valid_encoded = encode(Base::Base64, b"hello world").expect("encode");
 
     // Try decoding truncated versions
     for len in 1..valid_encoded.len() {
@@ -134,7 +137,7 @@ fn test_prefix_only_inputs() {
     }
 }
 
-/// Tests that invalid UTF-8 sequences in Identity encoding are handled safely.
+/// Tests that invalid UTF-8 sequences in Identity encoding are rejected.
 #[test]
 fn test_identity_with_invalid_utf8() {
     let invalid_utf8_sequences = vec![
@@ -147,15 +150,13 @@ fn test_identity_with_invalid_utf8() {
     ];
 
     for invalid_bytes in invalid_utf8_sequences {
-        // Should not panic - uses lossy conversion
-        let encoded = encode(Base::Identity, &invalid_bytes);
-
-        // Should start with Identity prefix (null byte)
-        assert!(encoded.starts_with('\0'));
-
-        // Decoding may not round-trip perfectly due to lossy conversion
-        let (base, _decoded) = decode(&encoded, true).unwrap();
-        assert_eq!(base, Base::Identity);
+        // Identity is lossless only for valid UTF-8: non-UTF-8 input fails
+        // with a structured error instead of being rewritten with U+FFFD
+        // (MB-03).
+        assert!(matches!(
+            encode(Base::Identity, &invalid_bytes),
+            Err(Error::IdentityInvalidUtf8)
+        ));
     }
 }
 
@@ -167,7 +168,7 @@ fn test_repeated_operations_safety() {
     // Rapidly encode and decode many times
     for _ in 0..1000 {
         for base in all_bases() {
-            let encoded = encode(base, data);
+            let encoded = encode(base, data).expect("encode");
             let (decoded_base, decoded) = decode(&encoded, true).unwrap();
             assert_eq!(decoded_base, base);
             assert_eq!(&decoded[..], data);
@@ -185,7 +186,7 @@ fn test_concurrent_safety() {
             thread::spawn(move || {
                 let data = format!("thread {i}");
                 for base in all_bases() {
-                    let encoded = encode(base, data.as_bytes());
+                    let encoded = encode(base, data.as_bytes()).expect("encode");
                     let (_, decoded) = decode(&encoded, true).unwrap();
                     assert_eq!(decoded, data.as_bytes());
                 }
@@ -229,7 +230,7 @@ fn test_buffer_reuse_safety() {
     for size in &[10, 100, 1000, 10000] {
         let data = vec![0xAB; *size];
 
-        encode_into(Base::Base64, &data, &mut encode_buf);
+        encode_into(Base::Base64, &data, &mut encode_buf).expect("encode_into");
         let base = decode_into(&encode_buf, true, &mut decode_buf).unwrap();
 
         assert_eq!(base, Base::Base64);
@@ -251,11 +252,12 @@ fn test_capacity_calculation_safety() {
         let data = vec![0xFF; size];
 
         // Test that capacity calculations don't overflow
-        let encoded = encode(Base::Base64, &data);
+        let encoded = encode(Base::Base64, &data).expect("encode");
         assert_ne!(encoded, "");
 
-        // Verify decode works
-        let (base, decoded) = decode(&encoded, true).unwrap();
+        // Verify decode works. A 1,000,000-byte input encodes to a
+        // ~1.4 MB body, above the default decode limit.
+        let (base, decoded) = decode_with_limit(&encoded, true, 2 * MAX_DECODE_INPUT).unwrap();
         assert_eq!(base, Base::Base64);
         assert_eq!(decoded.len(), size);
     }
@@ -306,7 +308,7 @@ fn test_resource_exhaustion_resistance() {
     let data = b"test";
 
     for _ in 0..10_000 {
-        let encoded = encode(Base::Base64, data);
+        let encoded = encode(Base::Base64, data).expect("encode");
         let _ = decode(&encoded, true);
     }
 
@@ -319,7 +321,7 @@ fn test_zero_length_all_bases() {
     let empty: &[u8] = &[];
 
     for base in all_bases() {
-        let encoded = encode(base, empty);
+        let encoded = encode(base, empty).expect("encode");
         let (decoded_base, decoded) = decode(&encoded, true).unwrap();
         assert_eq!(decoded_base, base);
         assert_eq!(decoded.len(), 0);
