@@ -11,6 +11,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Added a macOS build job covering aarch64-apple-darwin and x86_64-apple-darwin on the self-hosted macOS runner pool.
 
+## [2.0.1] - 2026-12-30
+
+### Security
+
+- X4: the CI toolchains are pinned explicitly. The MSRV job installs
+  toolchain 1.99.1 through the `toolchain` input of the action
+  snapshot, runs `cargo +1.99.1 check --all-features`, and prints
+  `rustc +1.99.1 --version`; the fuzz job states `toolchain: nightly`.
+- XC-16: the audit workflow adds the license gate, running `cargo deny
+  check advisories bans licenses sources` on the weekly cron.
+- XC-15: the manifest lints forbid `unsafe` code
+  (`unsafe_code = "forbid"`), and the redundant crate-root
+  `deny(unsafe_code)` attribute is removed.
+- XC-11: SECURITY.md documents the CI trust model: the self-hosted
+  runners execute code from branches of this repository, forked pull
+  requests do not run, and the maintainers accept this risk.
+
 ## [2.0.0] - 2026-12-25
 
 ### Security
