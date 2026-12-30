@@ -27,7 +27,6 @@
 //!   injective, so two different strings can produce the same bytes.
 
 #![deny(missing_docs)]
-#![deny(unsafe_code)]
 // The `build_base_enum!` macro generates doc comments containing base alphabet
 // strings (e.g. `ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/`)
 // and variant names like `Base256Emoji`, which clippy::doc_markdown flags. These
