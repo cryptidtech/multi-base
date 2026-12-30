@@ -12,6 +12,15 @@
 Report vulnerabilities by email to dwg@linuxprogrammer.org. Do not file
 public issues in this repo.
 
+## CI Trust Model
+
+The CI runs on self-hosted runners. Those runners execute code from
+branches of this same repository, so a pushed branch builds on them
+with repository-scoped permissions. The `if:` guards exclude forked
+pull requests: a fork pull request never runs on the self-hosted pool.
+The maintainers accept the remaining same-repository trust risk
+(this records the accepted risk of audit finding XC-11).
+
 ## Security Review of 2.0.0
 
 This document describes the security posture of the `multi-base` crate
